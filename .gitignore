@@ -8,4 +8,5 @@ BootShim.bin
 BootShim.elf
 
 Mu-*.*
+xnup-*.bin
 *:Zone.Identifier
