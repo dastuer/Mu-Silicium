@@ -53,15 +53,22 @@ gMemoryDescriptor[] = {
   // 56MB block with 4MB of margin below the bad page.
   {"DXE Heap",0x00a20e0000, 0x0003400000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"Sched Heap",0x00a54e0000, 0x0000400000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK_XN},
-  // v182 — "Free DDR Low": 64 MB of real DDR directly above the 4MB bad hole
+  // v182 — "Free DDR Low": real DDR directly above the 4MB bad hole
   // ([0xA5AE0000, 0xA5EE0000) takes writes but does not read back — v42/v43
   // walk). The v133 FDT-scan probes covered [0xA5EE0000, 0xB9700000) end to
   // end pre-MMU, and ABL parks its DTB at 0xAFBEE000 inside the same span,
   // so this is genuine RAM. DXE ran its pool dry in v181 (AllocatePoolPages:
   // failed to allocate 88 pages -> BG_NO_BOOT_OS never painted -> black park
-  // screen); this window doubles the allocator's reach. It stops at
-  // 0xA9EE0000, deliberately below the DTB, which keeps that read gated off.
-  {"Free DDR Low",0x00a5ee0000, 0x004000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // screen); this window doubles the allocator's reach.
+  // v187 — extended 64MB -> 312MB (0xA5EE0000..0xB9700000, the full span the
+  // v133 probes validated) for the HakiOS loader: its phys-window scan
+  // quantizes conventional memory to 32MB grid cells and needs one complete
+  // cell; 64MB gave a single 32MB cell at 0xA6000000 and the loader's own
+  // >=896MB sanity gate (patched to 16MB in the same build) then rejected it.
+  // 312MB quantizes to [0xA6000000, 0xB8000000) = 288MB. ABL's DTB
+  // (0xAFBEE000) now sits inside conventional memory; the v138 diag reads it
+  // through MappedWindowEnd and tolerates that.
+  {"Free DDR Low",0x00a5ee0000, 0x013820000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   //
   // v67 — two TZ carveouts that venus declares and this map was missing.
   // ClockDxe is the first driver that drives an RPMh/rsc transaction and it
