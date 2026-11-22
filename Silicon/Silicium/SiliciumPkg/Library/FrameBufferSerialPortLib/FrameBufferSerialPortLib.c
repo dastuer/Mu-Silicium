@@ -1,8 +1,13 @@
+#include <Uefi.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/BaseLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/MemoryMapHelperLib.h>
 #include <Library/SerialPortLib.h>
 #include <Library/TimerLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/PartitionInfo.h>
 
 #include "FrameBuffer.h"
 #include "Font.h"
@@ -492,7 +497,7 @@ FlushDirtyRows (
 //
 #define RAMOOPS_STAGE_BASE    0x00A20D0000ULL
 #define RAMOOPS_STAGE_SIZE    0x00008000
-#define RAMOOPS_STAGE_TEXT    0x10
+#define RAMOOPS_STAGE_TEXT    0x18
 #define RAMOOPS_PMSG_BASE     0x00E9A80000ULL
 #define RAMOOPS_PMSG_SIZE     0x00200000
 #define RAMOOPS_BUF_HDR       0x0C
@@ -504,6 +509,14 @@ typedef struct {
   UINT32 Flushed;
   UINT32 Used;
   UINT32 Reserved;
+  //
+  // v180 — boot services pointer for the logdump writer, stored at a FIXED
+  // address so every module's serial-lib instance (DxeCore, ArmCpuDxe's
+  // exception handler, ...) shares one value. DxeCore installs it right
+  // before dispatch (see DxeMain.c); SEC/PEI leave it zero. Text starts
+  // after this field.
+  //
+  UINT64 BsPtr;
 } RAMOOPS_STAGE_HDR;
 
 STATIC
@@ -537,6 +550,7 @@ RamoopsBootResetStaging (
   Hdr->Magic    = 0;
   Hdr->Flushed  = 0;
   Hdr->Used     = 0;
+  Hdr->BsPtr    = 0;
 }
 
 STATIC
@@ -624,46 +638,213 @@ RamoopsFlushConsoleLog (
   Hdr->Flushed = 1;
 }
 
-STATIC
+//
+// v180 — DXE crash forensics through the logdump partition (eMMC).
+//
+// The pmsg channel died in practice: the OPPO ramoops probe resets every
+// zone (verified 2026-11-22 — a marker written through Android's own
+// /dev/pmsg0 did not survive a warm reboot to fastboot and back). An eMMC
+// partition write survives ANY reset including a cold one, and rooted
+// Android reads it with a plain dd — no pstore semantics involved.
+//
+// DxeCore hands us its boot services table via RamoopsEnableLogdumpFlush
+// right before dispatch (see DxeMain.c); the pointer lives in the staging
+// header at a fixed address so every instance — including the ArmCpuDxe
+// exception handler — can drive the writer. Layout written to logdump LBA 0:
+//   [8s "RMX2LOG\0"][24s staging header][staging text]
+// (BootManager.c keeps its own BDS-time writer with the same layout.)
+//
+#define RAMOOPS_LOGDUMP_PERIOD  0x1000
+
+STATIC BOOLEAN  mInLogdump = FALSE;
+STATIC UINTN    mLogdumpMark = 0;
+
 VOID
-RamoopsMirrorLive (
-  IN CONST UINT8 *Buffer,
-  IN UINTN        NumberOfBytes)
+EFIAPI
+RamoopsEnableLogdumpFlush (
+  IN CONST VOID  *BootServices
+  )
 {
   volatile RAMOOPS_STAGE_HDR  *Hdr;
-  volatile UINT32             *Buf;
-  UINTN                        Cap;
-  UINTN                        Off;
 
   Hdr = (volatile RAMOOPS_STAGE_HDR *)RAMOOPS_STAGE_BASE;
-  if ((Hdr->Magic != RAMOOPS_MAGIC) || (Hdr->Flushed == 0)) {
+  if (Hdr->Magic != RAMOOPS_MAGIC) {
     return;
   }
 
-  Buf = (volatile UINT32 *)RAMOOPS_PMSG_BASE;
-  if (Buf[0] != RAMOOPS_SIG) {
-    Buf[0] = RAMOOPS_SIG;
-    Buf[1] = 0;
-    Buf[2] = 0;
+  Hdr->BsPtr = (UINT64)(UINTN)BootServices;
+  if (RamoopsMmuEnabled ()) {
+    WriteBackDataCacheRange ((VOID *)(UINTN)RAMOOPS_STAGE_BASE, RAMOOPS_STAGE_TEXT);
   }
-
-  Cap = RAMOOPS_PMSG_SIZE - RAMOOPS_BUF_HDR - 1;
-  if (NumberOfBytes > Cap) {
-    Buffer       += NumberOfBytes - Cap;
-    NumberOfBytes = Cap;
-  }
-
-  Off = Buf[2];
-  if (Off + NumberOfBytes > Cap) {
-    Buf[1] = 0;
-    Buf[2] = 0;
-    Off    = 0;
-  }
-
-  CopyMem ((VOID *)(UINTN)(RAMOOPS_PMSG_BASE + RAMOOPS_BUF_HDR + Off),
-           (VOID *)(UINTN)Buffer, NumberOfBytes);
-  Buf[2] = (UINT32)(Off + NumberOfBytes);
 }
+
+STATIC
+VOID
+RamoopsWriteStageToLogdump (
+  VOID
+  )
+{
+  EFI_STATUS                  Status;
+  EFI_BLOCK_IO_PROTOCOL       *BlockIo;
+  EFI_HANDLE                  *Handles;
+  UINTN                       Count;
+  UINTN                       Index;
+  volatile RAMOOPS_STAGE_HDR  *Hdr;
+  volatile UINT32             *StageHdr;
+  UINTN                       Used;
+  UINTN                       WriteSize;
+  UINTN                       BlockSize;
+  STATIC CHAR8                Out[0x8100];
+  STATIC EFI_GUID             BlockIoGuid  =
+    { 0x964E5B21, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } };
+  STATIC EFI_GUID             PartInfoGuid =
+    { 0x8CF2F62C, 0xBC9B, 0x4821, { 0x80, 0x8D, 0xEC, 0x9E, 0xC4, 0x21, 0xA1, 0xA0 } };
+
+  if (mInLogdump) {
+    return;
+  }
+
+  Hdr      = (volatile RAMOOPS_STAGE_HDR *)RAMOOPS_STAGE_BASE;
+  StageHdr = (volatile UINT32 *)RAMOOPS_STAGE_BASE;
+  if ((Hdr->Magic != RAMOOPS_MAGIC) || (Hdr->BsPtr == 0)) {
+    return;
+  }
+
+  Used = StageHdr[2];
+  if (Used > sizeof (Out) - 0x200) {
+    Used = sizeof (Out) - 0x200;
+  }
+
+  mInLogdump = TRUE;
+
+  BlockIo = NULL;
+  Status  = ((EFI_BOOT_SERVICES *)(UINTN)Hdr->BsPtr)->LocateHandleBuffer (
+              ByProtocol, &PartInfoGuid, NULL, &Count, &Handles);
+  if (!EFI_ERROR (Status)) {
+    for (Index = 0; Index < Count; Index++) {
+      EFI_PARTITION_INFO_PROTOCOL  *Info;
+
+      Status = ((EFI_BOOT_SERVICES *)(UINTN)Hdr->BsPtr)->HandleProtocol (
+                 Handles[Index], &PartInfoGuid, (VOID **)&Info);
+      if (EFI_ERROR (Status) || (Info->Type != PARTITION_TYPE_GPT)) {
+        continue;
+      }
+
+      if (StrnCmp (Info->Info.Gpt.PartitionName, L"logdump", 36) != 0) {
+        continue;
+      }
+
+      ((EFI_BOOT_SERVICES *)(UINTN)Hdr->BsPtr)->HandleProtocol (
+        Handles[Index], &BlockIoGuid, (VOID **)&BlockIo);
+      break;
+    }
+
+    ((EFI_BOOT_SERVICES *)(UINTN)Hdr->BsPtr)->FreePool (Handles);
+  }
+
+  if (BlockIo == NULL) {
+    mInLogdump = FALSE;
+    return;
+  }
+
+  BlockSize = BlockIo->Media->BlockSize;
+  CopyMem (Out, "RMX2LOG", 8);
+  CopyMem (Out + 8, (CONST VOID *)(UINTN)StageHdr, RAMOOPS_STAGE_TEXT);
+  CopyMem (Out + 8 + RAMOOPS_STAGE_TEXT, (CONST VOID *)(UINTN)(RAMOOPS_STAGE_BASE + RAMOOPS_STAGE_TEXT), Used);
+
+  WriteSize = ALIGN_VALUE (8 + RAMOOPS_STAGE_TEXT + Used, BlockSize);
+  if (WriteSize > sizeof (Out)) {
+    WriteSize = sizeof (Out);
+  }
+
+  Status = BlockIo->WriteBlocks (BlockIo, BlockIo->Media->MediaId, 0, WriteSize, Out);
+  if (!EFI_ERROR (Status)) {
+    BlockIo->FlushBlocks (BlockIo);
+  }
+
+  mInLogdump = FALSE;
+}
+
+//
+// v180 — exported for the UefiCpuPkg exception handler (see
+// CpuExceptionHandlerLib.c): the last chance to publish the staging window
+// — pre-crash log plus the exception dump itself — before the deadloop.
+//
+VOID
+EFIAPI
+RamoopsFlushLogdump (
+  VOID
+  )
+{
+  RamoopsFlushConsoleLog ();
+  RamoopsWriteStageToLogdump ();
+}
+
+//
+// v179 — incremental crash-proof flush. The v170 design only copied staging
+// into pmsg at BdsEntry/AfterConsole; the v178 run proved DXE can die long
+// before that (ArmCpuDxe exception at 0xA18C9F28), and pmsg then still held
+// the previous boot's stale content. Copy the whole staging window into pmsg
+// every RAMOOPS_FLUSH_PERIOD bytes of new output — the exception dump itself
+// flows through SerialPortWrite, so the register dump and the last DEBUG
+// lines land in pmsg too. The copy is a full overwrite of the same record
+// (sig/start/size at RAMOOPS_BUF_HDR-0x0C), identical to the BDS-time flush,
+// so the pstore read path sees one coherent record either way.
+//
+// The staging window wraps once RAMOOPS_STAGE_SIZE is exhausted (StageAppend
+// keeps the tail and resets Used), which is detected here by Used shrinking.
+//
+#define RAMOOPS_FLUSH_PERIOD  0x800
+
+STATIC UINTN  mPeriodicFlushMark = 0;
+
+VOID
+EFIAPI
+RamoopsPeriodicFlush (
+  VOID
+  )
+{
+  volatile RAMOOPS_STAGE_HDR  *Hdr;
+  UINTN                        Used;
+
+  Hdr = (volatile RAMOOPS_STAGE_HDR *)RAMOOPS_STAGE_BASE;
+  if (Hdr->Magic != RAMOOPS_MAGIC) {
+    return;
+  }
+
+  Used = Hdr->Used;
+  if (Used < mPeriodicFlushMark) {
+    //
+    // Staging wrapped and kept only the tail: restart both periods so the
+    // next threshold flush republishes the whole current window.
+    //
+    mPeriodicFlushMark = 0;
+    mLogdumpMark       = 0;
+  }
+
+  if (Used < mPeriodicFlushMark + RAMOOPS_FLUSH_PERIOD) {
+    return;
+  }
+
+  RamoopsFlushConsoleLog ();
+  mPeriodicFlushMark = Used;
+
+  //
+  // v180 — eMMC copy every 4 KB of new output, so a DXE-phase crash never
+  // loses more than the last few lines. BootManager.c's BDS-time writer
+  // republishes the same layout once BDS is reached.
+  //
+  if (Used >= mLogdumpMark + RAMOOPS_LOGDUMP_PERIOD) {
+    mLogdumpMark = Used;
+    RamoopsWriteStageToLogdump ();
+  }
+}
+
+//
+// v179 note: RamoopsMirrorLive (incremental post-BDS streaming) is gone —
+// RamoopsPeriodicFlush full-copies the staging window every 2 KB, which
+// covers everything the live mirror did, both before and after BDS.
+//
 
 STATIC
 BOOLEAN
@@ -719,9 +900,11 @@ SerialPortWrite (
   EFI_PHYSICAL_ADDRESS FbBase;
   UINT64               FbLength;
 
-  // v170: survive the crash -- stage everything, mirror live once flushed.
+  // v170: survive the crash -- stage everything. v179: flush periodically
+  // instead of waiting for BDS, so a DXE-phase crash (before BDS ever runs)
+  // still leaves the full log, register dump included, in pmsg.
   RamoopsStageAppend (Buffer, NumberOfBytes);
-  RamoopsMirrorLive (Buffer, NumberOfBytes);
+  RamoopsPeriodicFlush ();
 
   //
   // v107: after the handover, stay silent. The same text still reaches the

@@ -82,7 +82,7 @@ RamoopsFlushConsoleLog (
 // Used at +0x08).
 //
 #define RAMOOPS_STAGE_BASE   0x00A20D0000ULL
-#define RAMOOPS_STAGE_TEXT   0x10
+#define RAMOOPS_STAGE_TEXT   0x18
 #define RAMOOPS_LOG_MAGIC    "RMX2LOG"
 
 STATIC
@@ -160,10 +160,10 @@ RamoopsWriteStageToLogdump (
 
   BlockSize = BlockIo->Media->BlockSize;
   CopyMem (Out, RAMOOPS_LOG_MAGIC, 8);
-  CopyMem (Out + 8, (CONST VOID *)(UINTN)StageHdr, 16);  // Magic/Flushed/Used/Reserved
-  CopyMem (Out + 0x18, (VOID *)(UINTN)(RAMOOPS_STAGE_BASE + RAMOOPS_STAGE_TEXT), Used);
+  CopyMem (Out + 8, (CONST VOID *)(UINTN)StageHdr, 24);  // Magic/Flushed/Used/Reserved/BsPtr (v180)
+  CopyMem (Out + 0x20, (VOID *)(UINTN)(RAMOOPS_STAGE_BASE + RAMOOPS_STAGE_TEXT), Used);
 
-  WriteSize = ALIGN_VALUE (0x18 + Used, BlockSize);
+  WriteSize = ALIGN_VALUE (0x20 + Used, BlockSize);
   if (WriteSize > sizeof (Out)) {
     WriteSize = sizeof (Out);
   }
@@ -1480,8 +1480,57 @@ Be64 (
 }
 
 //
+// v181 — the v133-era mDtbScanSegments spans were proven writable PRE-MMU
+// (under ABL's page tables, v6/v133 probes), but the DXE MMU is built from
+// the DXE memory map, which covers NONE of "Free DDR Low" (0xA5520000 -
+// 0xD0000000 has no descriptor). v180 proved it fatally: DumpDtbMemory read
+// the ABL DTB at 0xAFBEE000 and took a translation fault (FAR 0xAFBEE004,
+// PC in BdsDxe) two prints before the menu. So the v138 diagnostics no
+// longer trust the static spans: DiagBootMemory caches the real
+// GetMemoryMap result below, and every diagnostic read is gated on it.
+//
+STATIC EFI_MEMORY_DESCRIPTOR  *mV138Map      = NULL;
+STATIC UINTN                  mV138MapCount  = 0;
+STATIC UINTN                  mV138MapDescSz = 0;
+
+//
+// Return the end of the MEMORY-MAP descriptor that fully contains
+// [Address, Address+4), or 0 when the address is not mapped. With no cached
+// map (SEC/PEI or before the first GetMemoryMap) everything is skipped.
+//
+STATIC
+UINT64
+MappedWindowEnd (
+  IN UINT64  Address
+  )
+{
+  UINTN  Index;
+
+  if (mV138Map == NULL) {
+    return 0;
+  }
+
+  for (Index = 0; Index < mV138MapCount; Index++) {
+    EFI_MEMORY_DESCRIPTOR  *Desc;
+    UINT64                  Start;
+    UINT64                  End;
+
+    Desc  = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)mV138Map + Index * mV138MapDescSz);
+    Start = Desc->PhysicalStart;
+    End   = Start + (Desc->NumberOfPages << EFI_PAGE_SHIFT);
+
+    if ((Address >= Start) && (Address + 4 <= End)) {
+      return End;
+    }
+  }
+
+  return 0;
+}
+
+//
 // Return the end of the window that fully contains [Address, Address+0x40),
-// or 0 when the header bytes are not safely readable.
+// or 0 when the header bytes are not safely readable. v181: window == the
+// containing descriptor from the real DXE memory map, not the static spans.
 //
 STATIC
 UINT64
@@ -1489,16 +1538,7 @@ DtbWindowEnd (
   IN UINT64  Address
   )
 {
-  UINTN  Index;
-
-  for (Index = 0; Index < ARRAY_SIZE (mDtbScanSegments); Index++) {
-    if ((Address >= mDtbScanSegments[Index][0]) &&
-        (Address + 0x40 <= mDtbScanSegments[Index][1])) {
-      return mDtbScanSegments[Index][1];
-    }
-  }
-
-  return 0;
+  return MappedWindowEnd (Address);
 }
 
 STATIC
@@ -1689,36 +1729,73 @@ ScanForDtb (
   )
 {
   UINTN   Seg;
+  UINTN   Index;
   UINT64  Address;
+
+  if (mV138Map == NULL) {
+    //
+    // v181 — no memory map cached yet; every probe below would be an
+    // unchecked read into possibly-unmapped DRAM. Nothing to scan safely.
+    //
+    DbgPrintf ("[v138] no memory map; FDT scan skipped\n");
+    return FALSE;
+  }
 
   for (Seg = 0; Seg < ARRAY_SIZE (mDtbScanSegments); Seg++) {
     if (mDtbScanSegments[Seg][2] == 0) {
       continue;
     }
 
-    for (Address = mDtbScanSegments[Seg][0];
-         Address + 4 <= mDtbScanSegments[Seg][1];
-         Address += 4) {
-      CONST UINT8  *P;
-      UINT64        WindowEnd;
-      UINT64        TotalSize;
+    //
+    // v181 — walk the MEMORY-MAP descriptors intersecting this segment and
+    // probe only inside the covered spans. The static spans contain unmapped
+    // holes (XBL gap 0x9F440000-0x9F800000, segment-1 tail 0xA5520000-
+    // 0xA58E0000, all of Free DDR Low); one unchecked read there is a fatal
+    // translation fault (v180: FAR 0xAFBEE004 in DumpDtbMemory).
+    //
+    for (Index = 0; Index < mV138MapCount; Index++) {
+      EFI_MEMORY_DESCRIPTOR  *Desc;
+      UINT64                  Lo;
+      UINT64                  Hi;
 
-      P = (CONST UINT8 *)(UINTN)Address;
-      if ((P[0] != 0xD0) || (P[1] != 0x0D) || (P[2] != 0xFE) || (P[3] != 0xED)) {
+      Desc = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)mV138Map + Index * mV138MapDescSz);
+      Lo   = Desc->PhysicalStart;
+      Hi   = Lo + (Desc->NumberOfPages << EFI_PAGE_SHIFT);
+
+      if (Lo < mDtbScanSegments[Seg][0]) {
+        Lo = mDtbScanSegments[Seg][0];
+      }
+
+      if (Hi > mDtbScanSegments[Seg][1]) {
+        Hi = mDtbScanSegments[Seg][1];
+      }
+
+      if (Lo >= Hi) {
         continue;
       }
 
-      WindowEnd = DtbWindowEnd (Address);
-      if (WindowEnd == 0) {
-        continue;
-      }
+      for (Address = Lo; Address + 4 <= Hi; Address += 4) {
+        CONST UINT8  *P;
+        UINT64        WindowEnd;
+        UINT64        TotalSize;
 
-      TotalSize = Be32 (P + 4);
-      if ((TotalSize >= 0x1000) && (TotalSize <= 0x400000) &&
-          (Address + TotalSize <= WindowEnd)) {
-        if (DumpDtbMemory (P, WindowEnd, TRUE)) {
-          DbgPrintf ("[v138] FDT found in scan window %lu\n", (UINT64)Seg);
-          return TRUE;
+        P = (CONST UINT8 *)(UINTN)Address;
+        if ((P[0] != 0xD0) || (P[1] != 0x0D) || (P[2] != 0xFE) || (P[3] != 0xED)) {
+          continue;
+        }
+
+        WindowEnd = MappedWindowEnd (Address);
+        if (WindowEnd == 0) {
+          continue;
+        }
+
+        TotalSize = Be32 (P + 4);
+        if ((TotalSize >= 0x1000) && (TotalSize <= 0x400000) &&
+            (Address + TotalSize <= WindowEnd)) {
+          if (DumpDtbMemory (P, WindowEnd, TRUE)) {
+            DbgPrintf ("[v138] FDT found in scan window %lu\n", (UINT64)Seg);
+            return TRUE;
+          }
         }
       }
     }
@@ -1757,6 +1834,16 @@ DumpXblLog (
   Pos  = 0;
   Hits = 0;
   Head = 0;
+
+  //
+  // v181 — the map declares "XBL Log Buffer" at 0x80884000+0x10000; the GT
+  // head at 0x80880000 is NOT covered by the DXE memory map and reading it
+  // is a translation fault. Skip the dump unless the base is mapped.
+  //
+  if (MappedWindowEnd (0x80880000) == 0) {
+    DbgPrintf ("[v138] XBL log 0x80880000 unmapped; skipped\n");
+    return;
+  }
 
   DbgPrintf ("[v138] XBL log 0x80880000+0x14000\n");
 
@@ -2271,6 +2358,15 @@ DiagBootMemory (
 
   Count = Size / DescSize;
 
+  //
+  // v181 — cache the map for the diagnostic readers (MappedWindowEnd /
+  // DtbWindowEnd / ScanForDtb / DumpXblLog). Not freed: it is a few pages of
+  // pool that the diagnostic path keeps as its safety net for this boot.
+  //
+  mV138Map      = Map;
+  mV138MapCount = Count;
+  mV138MapDescSz = DescSize;
+
   {
     UINT64  ConvTotal;
     UINT64  Largest;
@@ -2301,7 +2397,10 @@ DiagBootMemory (
                ConvTotal >> 20, Largest >> 20, LargestBase);
   }
 
-  FreePool (Map);
+  //
+  // v181 — Map is NOT freed here: it is cached in mV138Map as the safety net
+  // for every v138 diagnostic read below (DTB parse, FDT scan, XBL log).
+  //
 
   //
   // Prefer the pointer ABL actually passed. Only dereference it when the
