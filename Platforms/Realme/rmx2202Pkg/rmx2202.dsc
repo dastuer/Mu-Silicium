@@ -141,6 +141,7 @@
 
   #
   # HakiOS (iOS) hand-off — the "HakiOS (XNU)" boot option's target.
-  # Reads the XNUP container after the FD (0xA0382000) and starts loader.efi.
+  # v183: re-enabled after the v178 FD-base fix closed the v169 regression;
+  # the loader path itself was never the bug.
   #
-#BASELINE-TEST rmx2202Pkg/Application/XnuLoader/XnuLoader.inf
+  rmx2202Pkg/Application/XnuLoader/XnuLoader.inf

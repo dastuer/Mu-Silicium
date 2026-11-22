@@ -183,7 +183,23 @@ gMemoryDescriptor[] = {
   // is unmapped by OPPO kernel page tables) is correct, but the memory-map
   // change itself is the highest-fatality variable left and must be
   // isolated. Restore once the real culprit is fixed.
-  {"Kernel",0x00a0382000, 0x0001c7e000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // v169 — "XNU Payload": the hand-off window for HakiOS (iOS) payloads.
+  // The OPPO ABL decompresses the boot-image kernel blob IN PLACE at
+  // PcdSystemMemoryBase + text_offset (proven by v60: the FD lands at
+  // 0xA0082000 = 0xA0000000 + 0x80000 + 0x2000). Everything appended after
+  // the FD in the blob therefore already sits in RAM at FD-end, with no
+  // shim copy needed. 0xF0000000 itself is unusable here: it sits above
+  // "TZ High Reserve" and outside every window OPPO's kernel page tables
+  // map (cf. the 0xE1000000 write-abort, v4). So the XNU payload base is
+  // the FD end itself: 0xA0082000 + 0x300000 (FV size) = 0xA0382000, the
+  // first byte after the firmware volume. 16 MB holds the loader container
+  // (~64KB) plus a kernel (15 MB measured). Reserv — the DXE allocator
+  // must never hand these pages out, the payload has to survive until the
+  // loader runs.
+  // v183 — re-enabled: the v169 boot loop was the FD-base bug (fixed in
+  // v178), not this window; the bisect disablement is obsolete.
+  {"XNU Payload",0x00a0382000, 0x0001000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  {"Kernel",0x00a1382000, 0x0000c7e000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"Guest VM",0x00d0000000, 0x0008800000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
   {"QTEE",0x00d8800000, 0x0001800000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"TZApps Reserved",0x00da000000, 0x0007600000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},

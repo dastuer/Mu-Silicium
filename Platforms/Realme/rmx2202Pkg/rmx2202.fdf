@@ -81,7 +81,7 @@ READ_LOCK_STATUS   = TRUE
 
   # HakiOS (iOS) hand-off: "HakiOS (XNU)" boot option starts this app,
   # which reads the XNUP container after the FD and starts loader.efi.
-  #T3 INF rmx2202Pkg/Application/XnuLoader/XnuLoader.inf
+  INF rmx2202Pkg/Application/XnuLoader/XnuLoader.inf
 
   # Device Tree
   #INF EmbeddedPkg/Drivers/DtPlatformDxe/DtPlatformDxe.inf
