@@ -205,8 +205,12 @@ gMemoryDescriptor[] = {
   // loader runs.
   // v183 — re-enabled: the v169 boot loop was the FD-base bug (fixed in
   // v178), not this window; the bisect disablement is obsolete.
-  {"XNU Payload",0x00a0382000, 0x0001000000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
-  {"Kernel",0x00a1382000, 0x0000c7e000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
+  // v197 — 16 MB -> 24 MB: the root.apfs (the APFS container that becomes
+  // md0, the boot's root filesystem) rides in the payload next to the
+  // kernel (15.2 MB), so the window grows and the "Kernel" pool window
+  // behind it shrinks by the same 8 MB.
+  {"XNU Payload",0x00a0382000, 0x0001800000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
+  {"Kernel",0x00a1b82000, 0x000047e000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
   {"Guest VM",0x00d0000000, 0x0008800000, AddMem, SYS_MEM, SYS_MEM_CAP, Reserv, WRITE_BACK_XN},
   {"QTEE",0x00d8800000, 0x0001800000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
   {"TZApps Reserved",0x00da000000, 0x0007600000, HobOnlyNoCacheSetting, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},

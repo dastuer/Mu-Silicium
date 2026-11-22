@@ -273,8 +273,8 @@ def create_android_boot_img (ctx: BuildContext, image_kernel_config: dict, image
                 if xnup_data[:4] != b"XNUP":
                     logger.error ("The XNUP payload does not carry the \"XNUP\" magic!")
                     return False
-                if len (xnup_data) > 0x01000000:
-                    logger.error ("The XNUP payload exceeds the 16 MB XNU Payload window!")
+                if len (xnup_data) > 0x01800000:
+                    logger.error ("The XNUP payload exceeds the 24 MB XNU Payload window!")
                     return False
                 logger.info (f"Appending XNUP payload: {len (xnup_data)} bytes")
                 combined_data += xnup_data

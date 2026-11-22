@@ -25,7 +25,7 @@
 // FD base (0xA0082000) + FD size (0x300000).
 //
 #define XNU_PAYLOAD_BASE       0xA0382000ULL
-#define XNU_PAYLOAD_MAX_SIZE   0x01000000ULL
+#define XNU_PAYLOAD_MAX_SIZE   0x01800000ULL // v197: 24 MB, root.apfs rides next to the kernel
 #define XNU_PAYLOAD_MAGIC      0x50554E58 // "XNUP"
 
 typedef struct {
