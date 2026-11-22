@@ -46,6 +46,7 @@ class BuildContext:
     enable_secureboot: bool
     cleanup:           bool
     update:            bool
+    xnup_path:         str | None = None
 
 def setup_logger ():
     global logger
@@ -80,6 +81,7 @@ def parse_arguments () -> BuildContext:
     parser.add_argument ("-s", "--enable-secureboot", action="store_true",                                       help="Enables Secure Boot.")
     parser.add_argument ("-c", "--clean",             action="store_true",                                       help="Removes Old Build Files and Starts a Clean Build.")
     parser.add_argument ("-u", "--update",            action="store_true",                                       help="Updates your Local Repo before Building.")
+    parser.add_argument ("--xnup",                    type=str, default=None,                                    help="Appends an \"XNUP\" payload container (HakiOS/iOS) right after the UEFI FD in the boot blob.")
 
     # Parse Script Arguments
     args = parser.parse_args ()
@@ -91,7 +93,8 @@ def parse_arguments () -> BuildContext:
         build_mode        = args.release,
         enable_secureboot = args.enable_secureboot,
         cleanup           = args.clean,
-        update            = args.update
+        update            = args.update,
+        xnup_path         = args.xnup
     )
 
 def get_device_package_path (device: str) -> Path | None:
@@ -187,13 +190,17 @@ def compile_boot_shim (boot_shim_config: dict, fd_config: dict) -> bool:
 
     # Get Kernel Header Flag
     requires_kernel_header = boot_shim_config.get ("requires_kernel_header", False)
+    # arm64 Image text_offset — OPPO/realme ABL honors it; default FD_BASE (upstream behavior)
+    text_offset = hex (boot_shim_config.get ("text_offset", fd_config.get ("base")))
 
     # Set Compile Command
     cmd = [
         "make",
         f"REQUIRES_KERNEL_HEADER={int (requires_kernel_header)}",
         f"FD_BASE={fd_base}",
-        f"FD_SIZE={fd_size}"
+        f"FD_SIZE={fd_size}",
+        f"TEXT_OFFSET={text_offset}",
+        f"KEEP_PANEL={int (boot_shim_config.get ('keep_panel', 0))}"
     ]
 
     # Compile Boot Shim
@@ -255,6 +262,23 @@ def create_android_boot_img (ctx: BuildContext, image_kernel_config: dict, image
         try:
             # Read File Content
             combined_data = boot_shim_payload.read_bytes () + uefi_fd.read_bytes ()
+
+            # v169 — Append the HakiOS "XNUP" payload right after the FD, when
+            # asked. The OPPO ABL decompresses the whole blob in place, so the
+            # payload lands at FD-end = 0xA0382000 ("XNU Payload" in
+            # MemoryMapLib) with no BootShim copy — the XNU loader reads it
+            # from there. Aligned to 16 like mkxnuimg.py does.
+            if ctx.xnup_path is not None:
+                xnup_data = Path (ctx.xnup_path).read_bytes ()
+                if xnup_data[:4] != b"XNUP":
+                    logger.error ("The XNUP payload does not carry the \"XNUP\" magic!")
+                    return False
+                if len (xnup_data) > 0x01000000:
+                    logger.error ("The XNUP payload exceeds the 16 MB XNU Payload window!")
+                    return False
+                logger.info (f"Appending XNUP payload: {len (xnup_data)} bytes")
+                combined_data += xnup_data
+                combined_data += b"\0" * (-len (combined_data) % 16)
 
             # Write Combined File Content
             boot_shim_fd.write_bytes (combined_data)

@@ -12,11 +12,27 @@
 //
 // Exception Handler
 //
+// Three registers instead of one, because LR alone says where the fault was
+// reported but not why it happened or what address it touched:
+//
+//   x0  exception type (from the vector entry)
+//   x1  ELR_EL1/ELR_EL2 — the instruction that faulted
+//   x2  ESR_EL1/ESR_EL2 — syndrome: DFSC/IFSC tells abort kind, WnR tells
+//                         read vs write, EC tells which exception class
+//   x3  FAR_EL1/FAR_EL2 — the faulting address, when the fault sets one
+//
+// Reading these costs three MRS and no memory, so it stays safe in a handler
+// that must not fault again.
+//
 #define TO_HANDLER                         \
   EL1_OR_EL2 (x1)                          \
 1:mrs  x1, elr_el1                        ;\
-  b    3f                                 ;\
+  mrs   x2, esr_el1                        ;\
+  mrs   x3, far_el1                        ;\
+  b     3f                                 ;\
 2:mrs  x1, elr_el2                        ;\
+  mrs   x2, esr_el2                        ;\
+  mrs   x3, far_el2                        ;\
 3:bl   ASM_PFX (SecCommonExceptionEntry)  ;
 
 //

@@ -1,0 +1,63 @@
+#
+# realme GT 5G (RMX2202) — Mu-Silicium build config.
+# Mirrors venus.toml: same SoC, same UEFI FD placement (see rmx2202Pkg MemoryMapLib).
+# DTB: compiled from realme official kernel source dump (vendor/oplus/lahaina.dts),
+#      TODO: replace with stock boot.img DTB once an OTA is obtainable.
+#
+# Boot Shim Configs
+#
+[boot_shim]
+requires_kernel_header = true
+# v172 (2026-11-22): keep_panel = 1 is MANDATORY on this device. With the
+# default (0) the shim compiles its 5.875MB framebuffer-clear loop at
+# 0xE4D00000 — and that write runs PRE-MMU, under ABL's page tables, which
+# (v6 probes) only prove 0x82000000/0xA2000000. Every build from v169b
+# through v171 black-screened in a reset loop before the first SEC paint:
+# the shim died inside this clear. The corpse-mode intent (keep the last
+# frame for diagnosis) wants the clear skipped anyway.
+keep_panel = true
+# arm64 Image text_offset — OPPO ABL loads the payload at usable-RAM-base +
+# text_offset (standard arm64 protocol). Upstream default = FD_BASE, which on
+# OPPO ABL lands the payload exactly on the FD copy destination: BootShim's
+# copy loop overwrites its own executing code -> boot loop. 0x80000 = standard
+# kernel offset, proven safe by stock kernel/TWRP boots.
+text_offset = 0x80000
+
+#
+# UEFI FD Configs — v178 (2026-11-22) ROOT CAUSE of the v176/v177 stub crash.
+# The shim NEVER copies the FD anywhere: it verifies FD[0] is a branch and
+# executes the FD IN PLACE at decompression-base + 0x2000 (= 0xA0080000 +
+# 0x2000 = 0xA0082000; see BootShim.S `br x1` on `adr x1, _Payload`). GenFv
+# bases every module's ImageBase off THIS value, so for the XIP SEC/PEI
+# modules the link base MUST equal the run base — their .data carries absolute
+# function-pointer initializers (PlatformPeiLib's mSchedulerStubLock, the
+# ShLibraryLoader table). v166 was built with 0xA0082000 (verify-image.py:
+# "SecMain observed at 0xA0083080, RVA 0x1080 -> base 0xA0082000") and its
+# stub pointers read 0xA0085464 — correct. The tree rebuild restored this
+# section from the root-level venus-style copy (0x9FC00000) and v177's
+# stub pointer read 0x9FC03E84 — inside XBL's own FD image that is resident
+# at 0x9FC00000+3MB — so the first stub call executed XBL code (ELR == the
+# stale pointer, ESR 0x2000000 EC=0). 0x9FC00000 is XBL's "FD Reserved"
+# scan window and belongs in MemoryMapLib ONLY (it is a different thing
+# from the UEFI FD run base; MemoryMapLib lists both separately).
+#
+[uefi_fd]
+base = 0xA0082000
+size = 0x300000
+
+#
+# Android Boot Image Kernel Configs
+#
+[boot_image_kernel]
+kernel_compression = "gzip"
+append_dtb         = true
+
+#
+# Android Boot Image Configs
+#
+# Stock RMX2202 boot.img (and qiurigao's TWRP) use header v3 — no load
+# addresses in header, OPPO ABL loads to fixed lahaina addresses. Our v1
+# image carried default mkbootimg addresses (kernel 0x10008000 — not RAM on
+# lahaina) and OPPO ABL honored them -> instant crash in tests #1/#2.
+[boot_image]
+header_version = 3

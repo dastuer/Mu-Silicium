@@ -27,6 +27,11 @@
 
 [PcdsFixedAtBuild]
   #
+  # v109: graphics console magnification. 8x19 glyphs on a 1080x2400 panel are
+  # ~1.2mm tall; 3x gives a 24x57 cell = 45 cols x 42 rows filling the width.
+  #
+  gSiliciumPkgTokenSpaceGuid.PcdGraphicsConsoleGlyphScale|3
+  #
   # ACPI
   #
   gEfiMdeModulePkgTokenSpaceGuid.PcdAcpiDefaultCreatorId|0x4C495350
@@ -66,7 +71,36 @@
   gEfiMdePkgTokenSpaceGuid.PcdReportStatusCodePropertyMask|0x00
   gEfiMdePkgTokenSpaceGuid.PcdPerformanceLibraryPropertyMask|0
 !if $(TARGET) == DEBUG
-  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x2F
+  #
+  # rm x2202 — 0x2F -> 0x0F: ASSERT still PRINTS, but no longer DEADLOOPS.
+  #
+  #   0x01 DEBUG_ASSERT_ENABLED     keep — the message is the whole point
+  #   0x02 DEBUG_PRINT_ENABLED      keep — DEBUG() output
+  #   0x04 DEBUG_CODE_ENABLED       keep — DEBUG_CODE() blocks (the exception
+  #                                        handler's image attribution lives in
+  #                                        one, and it is what named UFSDxe)
+  #   0x08 CLEAR_MEMORY_ENABLED     keep — poisons freed pool, catches UAF
+  #   0x10 ASSERT_BREAKPOINT        was NOT set even before
+  #   0x20 ASSERT_DEADLOOP          DROP
+  #
+  # Reason, measured on device: FeatureEnablerDxe asks TrustZone to register an
+  # app memory region (APP_REGION_NOTIFICATION_CMD, SmcId 0x32000105) and this
+  # TZ answers TzStatus 0xFFFFFFFF -- unsupported. QseeComDxe.c:134 then hits
+  # ASSERT_EFI_ERROR and, with 0x20 set, parks the CPU forever:
+  #
+  #   ASSERT [QseeComDxe] QseeComDxe.c +134: !EFI_ERROR (Status)
+  #
+  # That ASSERT encodes "OPPO's TZ accepts this SMC", which is a property of the
+  # stock boot flow, not of ours. Under BootShim the call legitimately fails and
+  # nothing downstream needs it -- but a deadloop turns an ignorable driver into
+  # a total stop, and hides every driver that would have loaded after it.
+  #
+  # Dropping only the deadloop bit keeps the diagnostic value: the assertion
+  # text still appears, so a REAL bug is just as visible as before, and the boot
+  # keeps going so the next driver can be observed. Anything that genuinely
+  # cannot continue will fault, and the exception handler still names it.
+  #
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x0F
   gEfiMdePkgTokenSpaceGuid.PcdDebugClearMemoryValue|0xAF
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0x8007EE0F
 !else
@@ -107,6 +141,21 @@
 [PcdsDynamicDefault]
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoHorizontalResolution|0
   gEfiMdeModulePkgTokenSpaceGuid.PcdVideoVerticalResolution|0
+  #
+  # v110: pick the console mode the boot menu actually runs in.
+  #
+  # GraphicsConsoleDxe always exposes the UEFI-mandated 80x25 as mode 0, and
+  # BdsSetConsoleMode() selects a mode by matching these two PCDs. At glyph
+  # scale 3 an 80-column mode would need 80 * 24 = 1920 pixels on a 1080-wide
+  # panel, so mode 0 cannot fit and the menu (which was running in it) painted
+  # off the framebuffer -- the black screen after the menu in v109.
+  #
+  # 45x42 is exactly the full-screen mode at scale 3: 45 * 24 = 1080 wide,
+  # 42 * 57 = 2394 of 2400 high. Matching these PCDs makes that mode the
+  # preferred one, so the menu draws inside the panel.
+  #
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutColumn|45
+  gEfiMdeModulePkgTokenSpaceGuid.PcdConOutRow|42
 
 [PcdsFeatureFlag]
   gEfiMdePkgTokenSpaceGuid.PcdComponentNameDisable|TRUE

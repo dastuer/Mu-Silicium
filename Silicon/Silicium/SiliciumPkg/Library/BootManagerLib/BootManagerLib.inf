@@ -33,18 +33,55 @@
   UefiBootServicesTableLib
   SecureBootHandlerLib
   MemoryAllocationLib
+  BaseMemoryLib
   MsBootOptionsLib
   BootGraphicsLib
   DevicePathLib
   PrintLib
+  UefiBootManagerLib
+  UefiLib
+  IoLib
+  CacheMaintenanceLib
+  #
+  # v148: GetSectionFromAnyFv(), used by StartClockDxe to pull the FREEFORM
+  # ClockDxe PE32 out of the FV by FILE_GUID. ClockDxe is built as a FREEFORM
+  # file so DXE dispatch will not run it; the FV protocol still reads it.
+  #
+  DxeServicesLib
+  #
+  # v107: provides FrameBufferSerialPortRelease(), declared in BootManager.c.
+  #
+  SerialPortLib
+  #
+  # v118: gDS->Dispatch(), the post-BDS dispatch sweep that revisits modules
+  # whose depex was unsatisfied when their APRIORI slot came up.
+  #
+  DxeServicesTableLib
 
 [Pcd]
   gEfiMdePkgTokenSpaceGuid.PcdPlatformBootTimeOut
 
 [Guids]
   gEfiEndOfDxeEventGroupGuid
+  gEfiFileSystemInfoGuid
+  gEfiDiskInfoUfsInterfaceGuid
+  gEfiDiskInfoUsbInterfaceGuid
+  gEfiDiskInfoSdMmcInterfaceGuid
+  gEfiDiskInfoNvmeInterfaceGuid
+  #
+  # v122: ConPlatform only tags a device with this when it accepted the device
+  # into the console, so counting it measures the console, not the hardware.
+  #
+  gEfiConsoleInDeviceGuid
 
 [Protocols]
   gKeypadDeviceProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiSimpleTextInputExProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiDiskInfoProtocolGuid
+  gEfiLoadedImageProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid

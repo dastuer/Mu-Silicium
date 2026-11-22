@@ -10,6 +10,25 @@
 #define FB_DELAY_US  FixedPcdGet32 (PcdFrameBufferDelay)
 
 //
+// First text row starts this many pixels down from the top of the panel.
+// The punch-hole camera and the rounded corners sit in the first ~100px on
+// this device, so text drawn at y=0 is physically covered by the camera.
+// Kept in pixels rather than character rows so it does not drift when the
+// font scale changes with resolution.
+//
+#define FB_TOP_OFFSET_PX  120
+
+//
+// Multiplier on the resolution-derived font scale.
+//
+// GetFontScale() picks the scale that made sense for a 720p-ish panel
+// (shorter dimension / 426), which on a 1080-wide screen yields 2: a 12x24
+// glyph, legible only at arm's length in a photo. Doubling it gives 24x48,
+// which still leaves 45 characters per line and 47 rows on this panel.
+//
+#define FB_FONT_SCALE_MULT  2
+
+//
 // Frame Buffer Position
 //
 typedef struct {

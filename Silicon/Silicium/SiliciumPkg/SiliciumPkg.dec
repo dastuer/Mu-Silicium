@@ -23,6 +23,23 @@
   gSiliciumPkgTokenSpaceGuid.PcdFrameBufferDelay|0|UINT32|0x0000A003
 
   #
+  # rm x2202 v109: integer magnification for the graphics console.
+  #
+  # The console font is a fixed 8x19 pixels and HII's simplified font package
+  # carries only that size, so on a 1080x2400 panel every glyph is ~1.2mm tall
+  # and the boot menu is unreadable. GraphicsConsoleDxe multiplies every cell
+  # dimension by this factor.
+  #
+  # 1 = upstream behaviour (no scaling). 3 gives a 24x57 cell = 45 columns by
+  # 42 rows, filling the panel width exactly.
+  #
+  # FixedAtBuild on purpose: PcdGet32() then expands to a compile-time
+  # constant (_PCD_GET_MODE_32_...), so it works even in modules that link
+  # BasePcdLibNull, whose runtime getters are ASSERT(FALSE).
+  #
+  gSiliciumPkgTokenSpaceGuid.PcdGraphicsConsoleGlyphScale|1|UINT32|0x0000A005
+
+  #
   # Timer
   #
   gSiliciumPkgTokenSpaceGuid.PcdTimerFreqOverwrite|0|UINT64|0x0000A100

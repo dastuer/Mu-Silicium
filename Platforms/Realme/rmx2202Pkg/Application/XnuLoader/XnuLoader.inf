@@ -1,0 +1,47 @@
+## @file
+#  XnuLoader — hand off to the HakiOS (iOS) resident loader.
+#
+#  Reads the "XNUP" container the boot blob carries after the UEFI FD
+#  (0xA0382000 on rmx2202) and starts its "loader.efi" entry from memory.
+#  Registered as a boot option ("HakiOS (XNU)") by PlatformBootOptionsLib.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = XnuLoader
+  FILE_GUID                      = 4C3E8D9A-2B7F-4E61-9C45-8A1D3F5B7E20
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = XnuLoaderEntry
+
+[Sources]
+  XnuLoader.c
+  XnuLoader.h
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiPartitionInfoProtocolGuid
+
+[Guids]
+
+[Pcd]
+
+[Depex]
+  TRUE

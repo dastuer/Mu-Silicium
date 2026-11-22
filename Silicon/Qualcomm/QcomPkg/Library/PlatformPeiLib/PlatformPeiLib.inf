@@ -29,6 +29,7 @@
 [LibraryClasses]
   PcdLib
   DebugLib
+  BaseMemoryLib
   ConfigurationMapLib
   ConfigurationMapHelperLib
   MemoryAllocationLib
