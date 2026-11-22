@@ -757,7 +757,13 @@ RamoopsWriteStageToLogdump (
     WriteSize = sizeof (Out);
   }
 
-  Status = BlockIo->WriteBlocks (BlockIo, BlockIo->Media->MediaId, 0, WriteSize, Out);
+  // v191 — write at LBA 64 (32 KB in), NOT LBA 0: the HakiOS loader writes
+  // ITS log (loader banner + the kernel's panic log) at LBA 0 in its own raw
+  // format, and every earlier reboot of ours used to erase it with this very
+  // write before we could pull it. The loader's log is the whole point of a
+  // crashed XNU run; keep LBA 0 for it and park our log at LBA 64. Forensics
+  // reads both: dd sde58 LBA0 (loader/kernel) and +32 KB (this UEFI log).
+  Status = BlockIo->WriteBlocks (BlockIo, BlockIo->Media->MediaId, 64, WriteSize, Out);
   if (!EFI_ERROR (Status)) {
     BlockIo->FlushBlocks (BlockIo);
   }
