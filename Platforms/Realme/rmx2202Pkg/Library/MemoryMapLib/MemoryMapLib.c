@@ -256,6 +256,10 @@ gMemoryDescriptor[] = {
   //
   {"GPUCC",0x0003d90000, 0x00009000, AddDev, MMAP_IO, UNCACHEABLE, MmIO, NS_DEVICE},
   {"TZ High Reserve",0x00e7100000, 0x0008f00000, AddMem, MEM_RES, UNCACHEABLE, Reserv, UNCACHED_UNBUFFERED_XN},
+  // v238 — Free DDR High: 4GB..10GB (6 GB) from Android /proc/iomem
+  // (e1600000-27fffffff : System RAM), starting at 0x100000000 to avoid
+  // 0xE0000000..0xF0000000 carveouts. Gives >1GB window for 16KB XNU pages.
+  {"Free DDR High",0x0100000000, 0x0180000000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK_XN},
 };
 
 VOID
