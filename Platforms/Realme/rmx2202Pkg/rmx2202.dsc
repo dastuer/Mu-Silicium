@@ -34,7 +34,18 @@
   BUILD_TARGETS                  = RELEASE|DEBUG
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = rmx2202Pkg/rmx2202.fdf
-  USE_CUSTOM_DISPLAY_DRIVER      = 0
+  #
+  # v286 (route B): vendor DisplayDxe on, backed by ClockStubDxe (the clock
+  # protocol its clock-config code goes through) and the cupid20627 panel XMLs
+  # in RAW.inc. The SimpleFbDxe path could only paint the XBL splash buffer --
+  # nothing ever sent the command-mode frame commit, so the panel showed one
+  # frame and went dark. DisplayDxe owns that commit path.
+  #
+  # v287 wedged the same way as v286 (black + watchdog reboot pre-BDS), so
+  # I2CDxe was not the wedge. v288 (stub only, vendor stack out) booted clean,
+  # so the wedge lives in DisplayDxe or CPRDxe. v289 = DisplayDxe in, CPRDxe
+  # out: if it boots, CPRDxe was the wedge; if it wedges, DisplayDxe is.
+  USE_CUSTOM_DISPLAY_DRIVER      = 1
 
   #
   # 0 = SM8350

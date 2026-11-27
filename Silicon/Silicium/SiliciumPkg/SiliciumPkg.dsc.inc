@@ -512,6 +512,11 @@
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 0
   SiliciumPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
 !endif
+  #
+  # No-op EFI_CLOCK_PROTOCOL provider (rmx2202 route B: the stock ClockDxe
+  # hangs on this device; see ClockStubDxe.inf and CLOCKDXE-FINDINGS.md).
+  #
+  SiliciumPkg/Drivers/ClockStubDxe/ClockStubDxe.inf
 
   #
   # BDS

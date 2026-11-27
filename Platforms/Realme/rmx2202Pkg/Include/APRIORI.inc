@@ -22,6 +22,14 @@ APRIORI DXE {
   INF Binaries/rmx2202/QcomPkg/Drivers/PwrUtilsDxe/PwrUtilsDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/NpaDxe/NpaDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/RpmhDxe/RpmhDxe.inf
+  #
+  # v286 (route B): publish EFI_CLOCK before any consumer evaluates a depex or
+  # LocateProtocols it. I2CDxe hard-depends on this protocol (unmet since v68,
+  # so it never dispatched at all), DisplayDxe's clock-config code needs it for
+  # the "full init" path, and UFSDxe/UsbConfigDxe/CPRDxe/EnvDxe locate it
+  # opportunistically. lemonade puts its (working, stock) ClockDxe at the same
+  # point in the list. See DXE.inc and docs/CLOCKDXE-FINDINGS.md.
+  INF SiliciumPkg/Drivers/ClockStubDxe/ClockStubDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/VcsDxe/VcsDxe.inf
   #
   # v93: ClockDxe disabled again. v92 restored it and the device PROVED the
@@ -101,7 +109,9 @@ APRIORI DXE {
   INF Binaries/rmx2202/QcomPkg/Drivers/ShmBridgeDxe/ShmBridgeDxeLA.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/TzDxe/ScmDxeLA.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/TLMMDxe/TLMMDxe.inf
-  INF Binaries/rmx2202/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
+  # v286: see DXE.inc -- first dispatch since v68 wedged the boot pre-BDS;
+  # suspected gated-QUP AXI stall behind the no-op clock stub.
+  #INF Binaries/rmx2202/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/PmicDxe/PmicDxeLa.inf
 
@@ -288,7 +298,8 @@ APRIORI DXE {
   INF Binaries/rmx2202/QcomPkg/Drivers/UsbDeviceDxe/UsbDeviceDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/UsbConfigDxe/UsbConfigDxe.inf
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/rmx2202/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
+  # v289 bisect: CPRDxe out (see DXE.inc).
+  #INF Binaries/rmx2202/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
 !endif
 
   #

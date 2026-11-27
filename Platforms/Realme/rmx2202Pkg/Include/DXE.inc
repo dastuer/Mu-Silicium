@@ -71,6 +71,16 @@
   # patch to the DCD loop can help. See the full disassembly walk-through in
   # APRIORI.inc. ClockDxe stays out of the build; input comes from USB HID.
   #INF Binaries/rmx2202/QcomPkg/Drivers/ClockDxe/ClockDxe.inf
+  #
+  # v286 (route B): ClockStubDxe replaces ClockDxe's *protocol*, not its init.
+  # The stock driver died writing gated GPUCC/CAMCC/VIDEOCC blocks from
+  # Clock_InitTarget (AXI store stall; see docs/CLOCKDXE-FINDINGS.md -- the
+  # v112 "smc" reading was the entry-point handshake, not the hang). XBL has
+  # already left every display/UFS/USB clock enabled at splash rates, so a
+  # no-op EFI_CLOCK_PROVIDER covers every consumer: DisplayDxe's clock-config
+  # path (the whole point), I2CDxe's hard depex (unmet since v68 -- it never
+  # dispatched at all), and UFSDxe/UsbConfigDxe/CPRDxe/EnvDxe lookups.
+  INF SiliciumPkg/Drivers/ClockStubDxe/ClockStubDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/ICBDxe/ICBDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/SmemDxe/SmemDxe.inf
   INF MdeModulePkg/Universal/BdsDxe/BdsDxe.inf
@@ -97,10 +107,25 @@
   INF MdeModulePkg/Universal/Console/GraphicsConsoleDxe/GraphicsConsoleDxe.inf
 
 !if $(USE_CUSTOM_DISPLAY_DRIVER) == 1
-  INF Binaries/rmx2202/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
+  #
+  # v289 bisect: with the stub + DisplayDxe + CPRDxe all new (v286/v287) the
+  # boot wedged pre-BDS; v288 (stub only) boots clean, so the wedge lives in
+  # DisplayDxe or CPRDxe. CPRDxe out for this build -- it touches core-power/
+  # rail state that nothing else in this tree has ever driven on rmx2202.
+  #INF Binaries/rmx2202/QcomPkg/Drivers/CPRDxe/CPRDxe.inf
 !endif
   INF Binaries/rmx2202/QcomPkg/Drivers/GpiDxe/GpiDxe.inf
-  INF Binaries/rmx2202/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
+  #
+  # v286: I2CDxe's depex (hard on the clock protocol) was satisfied for the
+  # first time since v68 by ClockStubDxe, and the boot wedged in DXE before
+  # BDS -- no logdump write, watchdog reboot, rollback to slot b. Prime
+  # suspect: I2CDxe probing QUP engines whose geni-se clocks the stub
+  # (deliberately) does not really enable -- an AXI read into a gated block
+  # stalls forever, the same death ClockDxe itself died. Touch uses XNU's own
+  # bit-bang driver (v270), not this stack. Revisit only with a stub that can
+  # really turn geni-se clocks on.
+  #
+  #INF Binaries/rmx2202/QcomPkg/Drivers/I2CDxe/I2CDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/SPIDxe/SPIDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/SPMIDxe/SPMIDxe.inf
   INF Binaries/rmx2202/QcomPkg/Drivers/PmicDxe/PmicDxeLa.inf

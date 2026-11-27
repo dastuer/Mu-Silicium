@@ -1,0 +1,46 @@
+## @file
+#  A no-op EFI_CLOCK_PROTOCOL provider for the realme GT (RMX2202).
+#
+#  The stock OPPO ClockDxe hangs on this device: Clock_InitTarget's raw MMIO
+#  writes into gated GPUCC/CAMCC/VIDEOCC blocks never complete on the AXI bus
+#  under the BootShim (analysis in rmx2202-woa docs/CLOCKDXE-FINDINGS.md), so
+#  the vendor driver has been out of the build since v68. Every EFI_CLOCK
+#  consumer on this board only votes for clocks XBL has already left enabled,
+#  so this stub publishes the protocol and answers every call without touching
+#  hardware. That satisfies DisplayDxe's clock-configuration path, I2CDxe's
+#  hard depex (unmet since v68 -- it never dispatched at all), and the
+#  opportunistic lookups in UFSDxe / UsbConfigDxe / CPRDxe / EnvDxe / QcomBds.
+#
+#  Copyright (c) 2026, rmx2202-woa contributors
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = ClockStubDxe
+  FILE_GUID                      = 188CB704-78C2-4E70-9EB3-5746CE78CCFB
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = ClockStubDxeEntry
+
+[Sources]
+  ClockStub.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  QcomPkg/QcomPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  BaseMemoryLib
+
+[Protocols]
+  gEfiClockProtocolGuid          ## PRODUCES
+  gEfiBlockIoProtocolGuid        ## CONSUMES (DXE crash forensics)
+  gEfiPartitionInfoProtocolGuid  ## CONSUMES (DXE crash forensics)
+
+[Depex]
+  TRUE
